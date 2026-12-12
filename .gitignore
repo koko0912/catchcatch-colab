@@ -1,0 +1,28 @@
+# 비밀값 - 절대 커밋 금지
+.env
+*token*
+*api*.txt
+*api_key*
+*.key
+
+# 데이터 (CC-BY-4.0, 동의 후 다운로드 - 재배포하지 않음)
+data/
+PhysicalAI-SmartSpaces/
+MTMC_Tracking_2026/
+*.mp4
+*.h5
+
+# 가중치 (NVIDIA Open Model License - 재배포하지 않음)
+*.pth
+*.onnx
+*.npy
+sparse4d_rn50*/
+
+# 실행 결과와 외부 코드
+out/
+work/
+*.pkl
+*.zip
+GaugeAlign*/
+third_party/
+__pycache__/
