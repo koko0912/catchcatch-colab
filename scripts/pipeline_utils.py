@@ -4,6 +4,7 @@
     python scripts/pipeline_utils.py chunks <n_frames> <chunk>     -> "start end" per line
     python scripts/pipeline_utils.py merge <out> <chunk1> [<chunk2> ...]
     python scripts/pipeline_utils.py deta <hota_log>                -> prints DetA/HOTA/AssA/LocA
+    python scripts/pipeline_utils.py skip-onnx-patch <tao cv/__init__.py>
 """
 import sys
 
@@ -55,6 +56,24 @@ def parse_hota(text: str, key: str = "cls_comb_det_av"):
     raise ValueError(f"no 'HOTA: prediction-{key}' COMBINED row found")
 
 
+ONNX_GUARD = "if major_version >= 1 and minor_version >= 14:"
+ONNX_SKIP = ("if False:  # catchcatch-colab: TAO's ONNX-export monkeypatch is skipped. It imports "
+             "private torch.onnx modules removed in newer torch; inference never exports ONNX.")
+
+
+def skip_onnx_patch(path):
+    """Disable the ONNX-export monkeypatch block in TAO nvidia_tao_pytorch/cv/__init__.py."""
+    with open(path) as f:
+        s = f.read()
+    if ONNX_SKIP in s:
+        return "already patched"
+    if s.count(ONNX_GUARD) != 1:
+        raise ValueError(f"{path}: expected exactly one '{ONNX_GUARD}' (TAO version changed?)")
+    with open(path, "w") as f:
+        f.write(s.replace(ONNX_GUARD, ONNX_SKIP))
+    return "patched"
+
+
 def _main(argv):
     if len(argv) >= 3 and argv[0] == "chunks":
         for s, e in plan_chunks(int(argv[1]), int(argv[2])):
@@ -64,6 +83,8 @@ def _main(argv):
     elif len(argv) == 2 and argv[0] == "deta":
         r = parse_hota(open(argv[1], encoding="utf-8", errors="ignore").read())
         print(" ".join(f"{k}={v:.2f}" for k, v in r.items()))
+    elif len(argv) == 2 and argv[0] == "skip-onnx-patch":
+        print(skip_onnx_patch(argv[1]))
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

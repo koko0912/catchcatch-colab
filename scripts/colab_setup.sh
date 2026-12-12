@@ -14,6 +14,8 @@
 #   - one environment on Colab's torch/CUDA instead of two conda envs (torch 2.0.1/cu118)
 #   - adds fvcore, pyquaternion, pytorch_lightning: imported at module level by the TAO
 #     Sparse4D inference path but missing from GaugeAlign's requirements-infer.txt
+#   - TAO's ONNX-export monkeypatch in nvidia_tao_pytorch/cv/__init__.py is disabled
+#     (needs private torch.onnx modules missing from newer torch; not used for inference)
 #   - numpy / opencv / scipy / h5py are left as Colab ships them (not downgraded)
 #
 # Usage: bash scripts/colab_setup.sh          (env: GA_DIR, default /content/GaugeAlign)
@@ -59,6 +61,10 @@ HEAD_NOW="$(git -C "$GA_DIR" rev-parse HEAD)"
 # ---- 3-4. TAO backend + patch, TrackEval --------------------------------------
 step "NVIDIA TAO backend (Release/7.0.1) + GaugeAlign patch"
 bash "$GA_DIR/scripts/setup_tao_backend.sh"
+# TAO's cv/__init__.py monkeypatches ONNX export with private torch.onnx modules that newer
+# torch no longer has (ImportError: _exporter_states). Inference never exports, so skip it.
+echo "TAO ONNX-export monkeypatch: $(python "$(dirname "${BASH_SOURCE[0]}")/pipeline_utils.py" skip-onnx-patch \
+  "$GA_DIR/third_party/tao_pytorch_backend/nvidia_tao_pytorch/cv/__init__.py")"
 step "TrackEval (local 3D-HOTA)"
 bash "$GA_DIR/scripts/setup_trackeval.sh"
 

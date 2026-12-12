@@ -143,6 +143,53 @@ class TestDriveCache(unittest.TestCase):
         self.assertIsNone(self._size(self.cache))
 
 
+class TestSkipOnnxPatch(unittest.TestCase):
+    """TAO cv/__init__.py must not run its ONNX-export monkeypatch (breaks on new torch)."""
+    ORIG = (
+        "numbering = re.search(r\"x\", torch.__version__)\n"
+        "if major_version >= 1 and minor_version >= 14:\n"
+        "    from third_party.onnx.utils import _export\n"
+        "    torch.onnx.utils._export = _export\n"
+        "\n"
+        "if major_version >= 2:\n"
+        "    pass\n"
+    )
+
+    def _file(self, text):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        p = os.path.join(d.name, "__init__.py")
+        with open(p, "w") as f:
+            f.write(text)
+        return p
+
+    def _read(self, p):
+        with open(p) as f:
+            return f.read()
+
+    def test_block_is_disabled_and_everything_else_kept(self):
+        p = self._file(self.ORIG)
+        self.assertEqual(pipeline_utils.skip_onnx_patch(p), "patched")
+        out = self._read(p)
+        self.assertNotIn("if major_version >= 1 and minor_version >= 14:", out)
+        self.assertIn("if False:", out)
+        self.assertIn("if major_version >= 2:", out)
+        self.assertIn("from third_party.onnx.utils import _export", out)  # body untouched
+        compile(out, p, "exec")
+
+    def test_second_run_changes_nothing(self):
+        p = self._file(self.ORIG)
+        pipeline_utils.skip_onnx_patch(p)
+        once = self._read(p)
+        self.assertEqual(pipeline_utils.skip_onnx_patch(p), "already patched")
+        self.assertEqual(self._read(p), once)
+
+    def test_unknown_file_is_an_error(self):
+        p = self._file("import torch\n")
+        with self.assertRaises(ValueError):
+            pipeline_utils.skip_onnx_patch(p)
+
+
 class TestPlanChunks(unittest.TestCase):
     def test_whole_scene_when_chunk_is_zero(self):
         self.assertEqual(pipeline_utils.plan_chunks(9000, 0), [(0, 9000)])
