@@ -75,6 +75,74 @@ class TestSelectFiles(unittest.TestCase):
             fetch_data.select_files(listing, 4, with_gt=False)
 
 
+class TestDriveCache(unittest.TestCase):
+    """A file downloaded once must be reused from the cache (Drive) in later sessions."""
+    REL = f"{P}/videos/Camera_0000.mp4"
+    DATA = b"x" * 1000
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.join(tmp.name, "session")   # wiped every Colab session
+        self.cache = os.path.join(tmp.name, "drive")    # survives
+        self.calls = []
+
+    def download(self, rel):
+        self.calls.append(rel)
+        self._put(self.root, self.DATA)
+
+    def _put(self, base, data):
+        p = os.path.join(base, self.REL)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
+
+    def _size(self, base):
+        p = os.path.join(base, self.REL)
+        return os.path.getsize(p) if os.path.isfile(p) else None
+
+    def ensure(self, **kw):
+        kw.setdefault("cache", self.cache)
+        return fetch_data.ensure_file(self.REL, len(self.DATA), self.root,
+                                      download=self.download, **kw)
+
+    def test_first_session_downloads_and_saves_to_cache(self):
+        self.assertEqual(self.ensure(), "downloaded")
+        self.assertEqual(self._size(self.root), 1000)
+        self.assertEqual(self._size(self.cache), 1000)
+
+    def test_next_session_copies_from_cache_without_downloading(self):
+        self._put(self.cache, self.DATA)
+        self.assertEqual(self.ensure(), "cache")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self._size(self.root), 1000)
+
+    def test_broken_cache_file_is_redownloaded_and_replaced(self):
+        self._put(self.cache, b"half")
+        self.assertEqual(self.ensure(), "downloaded")
+        self.assertEqual(self._size(self.cache), 1000)
+
+    def test_file_already_in_session_fills_the_cache(self):
+        self._put(self.root, self.DATA)
+        self.assertEqual(self.ensure(), "present")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self._size(self.cache), 1000)
+
+    def test_full_drive_does_not_stop_the_run(self):
+        self.assertEqual(self.ensure(free_bytes=lambda d: 10), "downloaded (not cached: drive full)")
+        self.assertEqual(self._size(self.root), 1000)
+        self.assertIsNone(self._size(self.cache))
+
+    def test_without_cache(self):
+        self.assertEqual(self.ensure(cache=None), "downloaded")
+        self.assertIsNone(self._size(self.cache))
+
+    def test_truncated_download_is_an_error(self):
+        with self.assertRaises(RuntimeError):
+            fetch_data.ensure_file(self.REL, 2000, self.root, cache=self.cache, download=self.download)
+        self.assertIsNone(self._size(self.cache))
+
+
 class TestPlanChunks(unittest.TestCase):
     def test_whole_scene_when_chunk_is_zero(self):
         self.assertEqual(pipeline_utils.plan_chunks(9000, 0), [(0, 9000)])

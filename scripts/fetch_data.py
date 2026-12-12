@@ -9,9 +9,14 @@ Depth (.h5, ~2.4 TB in total) and everything else are never selected.
 
 The dataset is gated: accept its terms on Hugging Face with your account and set
 HF_TOKEN (in Colab: Secrets panel -> HF_TOKEN).
+
+With --cache (or env DATA_CACHE), e.g. a Google Drive folder, every file is downloaded from
+Hugging Face only once: later sessions copy it from the cache. If the cache has no room,
+the run continues and the file is simply not cached.
 """
 import argparse
 import os
+import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -64,6 +69,50 @@ def list_scene(api, sid: int):
     return out
 
 
+def _has(path, size):
+    return os.path.isfile(path) and os.path.getsize(path) == size
+
+
+def _copy(src, dst):
+    """Copy via a .part file so an interrupted copy is never mistaken for a full one."""
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copyfile(src, dst + ".part")
+    os.replace(dst + ".part", dst)
+
+
+def _free_bytes(folder):
+    return shutil.disk_usage(folder).free
+
+
+def ensure_file(rel, size, root, cache, download, free_bytes=_free_bytes):
+    """Make <root>/<rel> exist with `size` bytes, using and filling <cache>/<rel>.
+
+    Returns "present", "cache" or "downloaded", plus " (not cached: ...)" if saving failed.
+    """
+    local = os.path.join(root, rel)
+    cached = os.path.join(cache, rel) if cache else None
+    if _has(local, size):
+        how = "present"
+    elif cached and _has(cached, size):
+        _copy(cached, local)
+        how = "cache"
+    else:
+        download(rel)
+        if not _has(local, size):
+            got = os.path.getsize(local) if os.path.isfile(local) else "missing"
+            raise RuntimeError(f"{rel}: downloaded size {got} != {size}")
+        how = "downloaded"
+    if cached and not _has(cached, size):
+        os.makedirs(cache, exist_ok=True)
+        if free_bytes(cache) < size:
+            return how + " (not cached: drive full)"
+        try:
+            _copy(local, cached)
+        except OSError as e:  # the data is usable; only the cache write failed
+            return how + f" (not cached: {e})"
+    return how
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scenes", type=int, nargs="+", required=True, help="scene numbers, e.g. 4 5 22")
@@ -71,6 +120,8 @@ def main():
     ap.add_argument("--no-gt", action="store_true", help="skip ground_truth.json")
     ap.add_argument("--dry-run", action="store_true", help="only list files and sizes")
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--cache", default=os.environ.get("DATA_CACHE") or None,
+                    help="persistent folder (e.g. on Google Drive); default: env DATA_CACHE")
     args = ap.parse_args()
 
     from huggingface_hub import HfApi, hf_hub_download
@@ -89,30 +140,26 @@ def main():
     if args.dry_run:
         return
 
-    todo = []
-    for p, s in plan:
-        local = os.path.join(args.root, p)
-        if os.path.isfile(local) and os.path.getsize(local) == s:
-            continue
-        todo.append((p, s))
-    print(f"downloading {len(todo)} files ({sum(s for _, s in todo) / 1e9:.2f} GB) -> {args.root}", flush=True)
+    print(f"-> {args.root}" + (f" (cache: {args.cache})" if args.cache else ""), flush=True)
 
-    def get(p):
-        return hf_hub_download(REPO_ID, p, repo_type="dataset", local_dir=args.root)
+    def download(rel):
+        hf_hub_download(REPO_ID, rel, repo_type="dataset", local_dir=args.root)
 
-    failed = []
+    failed, how = [], {}
     with ThreadPoolExecutor(max_workers=args.workers) as ex:
-        futs = {ex.submit(get, p): (p, s) for p, s in todo}
+        futs = {ex.submit(ensure_file, p, s, args.root, args.cache, download): p for p, s in plan}
         for i, fut in enumerate(as_completed(futs), 1):
-            p, s = futs[fut]
             try:
-                local = fut.result()
-                if os.path.getsize(local) != s:
-                    failed.append(f"{p}: size {os.path.getsize(local)} != {s}")
+                r = fut.result()
+                how[r] = how.get(r, 0) + 1
             except Exception as e:  # report every failure at the end, then exit non-zero
-                failed.append(f"{p}: {type(e).__name__}: {e}")
-            if i % 10 == 0 or i == len(todo):
-                print(f"  {i}/{len(todo)} done", flush=True)
+                failed.append(f"{futs[fut]}: {type(e).__name__}: {e}")
+            if i % 10 == 0 or i == len(plan):
+                print(f"  {i}/{len(plan)} done", flush=True)
+    print(" | ".join(f"{k}: {v}" for k, v in sorted(how.items())), flush=True)
+    if any("not cached" in k for k in how):
+        print("WARNING: some files were NOT saved to the cache; next session downloads them again",
+              flush=True)
     if failed:
         print("FAILED:\n  " + "\n  ".join(failed), file=sys.stderr)
         sys.exit(1)
