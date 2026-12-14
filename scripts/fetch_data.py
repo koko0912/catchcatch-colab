@@ -6,6 +6,7 @@ Depth (.h5, ~2.4 TB in total) and everything else are never selected.
 
     python scripts/fetch_data.py --scenes 22 26 --root /content/data           # download
     python scripts/fetch_data.py --scenes 4 5 11 15 16 22 --root . --dry-run   # list + sizes only
+    python scripts/fetch_data.py --scenes 11 13 20 --root /content/data --gt-only  # GT for scoring
 
 The dataset is gated: accept its terms on Hugging Face with your account and set
 HF_TOKEN (in Colab: Secrets panel -> HF_TOKEN).
@@ -39,9 +40,16 @@ def scene_prefix(sid: int) -> str:
     return f"{SUBSET}/{scene_split(sid)}/Warehouse_{sid:03d}"
 
 
-def select_files(paths, sid: int, with_gt: bool):
-    """From a repo listing, keep the scene's videos, calibration and (optionally) GT."""
+def select_files(paths, sid: int, with_gt: bool, gt_only: bool = False):
+    """From a repo listing, keep the scene's videos, calibration and (optionally) GT.
+
+    gt_only: keep only ground_truth.json (for scoring, which needs no video)."""
     pre = scene_prefix(sid) + "/"
+    if gt_only:
+        keep = [p for p in paths if p == pre + "ground_truth.json"]
+        if not keep:
+            raise RuntimeError(f"Warehouse_{sid:03d}: ground_truth.json not found in the listing")
+        return keep
     keep = []
     for p in paths:
         if not p.startswith(pre):
@@ -118,6 +126,7 @@ def main():
     ap.add_argument("--scenes", type=int, nargs="+", required=True, help="scene numbers, e.g. 4 5 22")
     ap.add_argument("--root", required=True, help="download root; files land in <root>/MTMC_Tracking_2026/...")
     ap.add_argument("--no-gt", action="store_true", help="skip ground_truth.json")
+    ap.add_argument("--gt-only", action="store_true", help="only ground_truth.json (for scoring)")
     ap.add_argument("--dry-run", action="store_true", help="only list files and sizes")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--cache", default=os.environ.get("DATA_CACHE") or None,
@@ -130,7 +139,8 @@ def main():
     plan = []
     for sid in args.scenes:
         listing = list_scene(api, sid)
-        sel = select_files(listing.keys(), sid, with_gt=not args.no_gt and scene_split(sid) != "test")
+        sel = select_files(listing.keys(), sid, with_gt=not args.no_gt and scene_split(sid) != "test",
+                           gt_only=args.gt_only)
         size = sum(listing[p] for p in sel)
         n_mp4 = sum(p.endswith(".mp4") for p in sel)
         print(f"Warehouse_{sid:03d}: {n_mp4} videos, {len(sel)} files, {size / 1e9:.2f} GB", flush=True)
