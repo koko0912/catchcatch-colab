@@ -2,6 +2,7 @@
 """Helpers for the official MTMC 2025 offline evaluator (used for 2026 val scoring).
 
     python scripts/eval_utils.py patch-classes <eval_dir>/utils/classes.py
+    python scripts/eval_utils.py patch-p3d-std <pytorch3d>/setup.py
     python scripts/eval_utils.py iou-check
     python scripts/eval_utils.py selfcheck --eval-dir D --gt gt_val.txt --map scene_map_val.json --work W [--frames 300]
     python scripts/eval_utils.py frames-check --eval-dir D --gt gt_022.txt --map scene_map_022.json --work W
@@ -89,6 +90,14 @@ def patch_classes(src: str) -> str:
         src = src[:at] + f"\n{m2.group(1)}'PalletTruck'," + src[at:]
     return src
 
+
+def patch_p3d_std(src: str) -> str:
+    """pytorch3d@75ebeea setup.py forces -std=c++17, but torch >= 2.10 headers need C++20
+    ("#error C++20 or later compatible compiler is required"). Only the flag changes;
+    no pytorch3d source (e.g. csrc/iou_box3d) is touched. Idempotent."""
+    if '"-std=c++17"' not in src and '"-std=c++20"' not in src:
+        raise ValueError("setup.py: no -std=c++17 / -std=c++20 flag found")
+    return src.replace('"-std=c++17"', '"-std=c++20"')
 
 # ---- evaluator runs ---------------------------------------------------------------
 def read_rows(path):
@@ -205,6 +214,8 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("patch-classes")
     p.add_argument("path")
+    p = sub.add_parser("patch-p3d-std")
+    p.add_argument("path")
     sub.add_parser("iou-check")
     for name in ("selfcheck", "frames-check"):
         p = sub.add_parser(name)
@@ -218,10 +229,10 @@ def main():
             p.add_argument("--num-frames", type=int, default=9000)
     a = ap.parse_args()
 
-    if a.cmd == "patch-classes":
+    if a.cmd in ("patch-classes", "patch-p3d-std"):
         with open(a.path) as f:
             src = f.read()
-        new = patch_classes(src)
+        new = patch_classes(src) if a.cmd == "patch-classes" else patch_p3d_std(src)
         with open(a.path, "w") as f:
             f.write(new)
         print("patched" if new != src else "already patched")

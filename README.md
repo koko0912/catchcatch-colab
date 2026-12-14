@@ -42,7 +42,7 @@ Google Colab GPU 1장에서 돌리기 위한 스크립트와 노트북입니다.
 | `scripts/run_scene.sh` | 장면 1개: 전처리 → 추론 → 바닥 영역 필터. 조각 단위 저장/이어 돌리기 |
 | `scripts/smoke_w022.sh` | 환경 검증 |
 | `colab/02_eval_selfcheck.ipynb` | 공식 평가기 설치 + 자기 검증 (GPU 불필요) |
-| `scripts/setup_eval.sh` | 2025 공식 평가기 받기, `classes.py` 수정(6 = PalletTruck, `CLASS_LIST` 추가), pytorch3d@75ebeea 빌드·캐시, 3D IoU 확인 |
+| `scripts/setup_eval.sh` | 2025 공식 평가기 받기, `classes.py` 수정(6 = PalletTruck, `CLASS_LIST` 추가), pytorch3d@75ebeea를 C++20으로 빌드·캐시(새 torch 헤더가 C++17을 거부, 소스는 그대로), 3D IoU 확인 |
 | `scripts/eval_selfcheck.sh` | val 정답만 받아 통과 1개 + 일부러 실패 2개 판정. `FULL=1`이면 val 전체와 022 프레임 수(9000/9270)까지 |
 | `scripts/make_gt.py` | `ground_truth.json` → 평가기용 11열 정답 + 장면 번호 json (장면 번호는 0 없이) |
 | `scripts/eval_utils.py` | classes.py 패치, 평가기 실행·로그 판정 |

@@ -183,5 +183,26 @@ map_class_id_to_class_name = {
             eval_utils.patch_classes("CLASS_LIST = []\n")
 
 
+class TestPytorch3dStdPatch(unittest.TestCase):
+    # excerpt of pytorch3d@75ebeea setup.py
+    SRC = ('    extra_compile_args = {"cxx": ["-std=c++17"]}\n'
+           '        if os.name != "nt":\n'
+           '            nvcc_args.append("-std=c++17")\n')
+
+    def test_every_cxx17_flag_becomes_cxx20(self):
+        out = eval_utils.patch_p3d_std(self.SRC)
+        self.assertNotIn("c++17", out)
+        self.assertEqual(out.count('"-std=c++20"'), 2)
+        self.assertEqual(out.replace("c++20", "c++17"), self.SRC)   # nothing else touched
+
+    def test_idempotent(self):
+        once = eval_utils.patch_p3d_std(self.SRC)
+        self.assertEqual(eval_utils.patch_p3d_std(once), once)
+
+    def test_no_std_flag_is_an_error(self):
+        with self.assertRaises(ValueError):
+            eval_utils.patch_p3d_std("extra_compile_args = {}\n")
+
+
 if __name__ == "__main__":
     unittest.main()

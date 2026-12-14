@@ -7,7 +7,9 @@
 #   2. utils/classes.py: 6 "Crate" -> "PalletTruck" and 'PalletTruck' added to CLASS_LIST.
 #      Without CLASS_LIST the per-class loop never scores PalletTruck (scripts/eval_utils.py).
 #   3. tabulate + pytorch3d at the evaluator's own pin (environment.yml: pytorch3d@75ebeea),
-#      built from source once; the wheel is kept in $WHEEL_CACHE (Drive) for later sessions.
+#      built from source once with -std=c++20 instead of the commit's -std=c++17 (newer torch
+#      headers refuse C++17; no pytorch3d source is changed); the wheel is kept in
+#      $WHEEL_CACHE (Drive) for later sessions.
 #      Colab's torch is pinned so it is never replaced.
 #   4. checks: patched classes import, box3d_overlap IoU on known boxes (1 and 1/3)
 #
@@ -20,6 +22,7 @@ EVAL_DIR="$EVAL_ROOT/MTMC_Tracking_2025/eval"
 WHEEL_CACHE="${WHEEL_CACHE:-}"
 P3D_REPO="https://github.com/facebookresearch/pytorch3d.git"
 P3D_COMMIT="75ebeea"
+P3D_TAG="75ebeea-cxx20"   # wheel cache folder: commit + build-flag change
 
 step () { echo; echo "==> $*"; }
 
@@ -57,20 +60,31 @@ if python -c "from pytorch3d.ops import box3d_overlap" 2>/dev/null; then
 else
   KEY="$(python -c 'import sys, torch; v = sys.version_info; print(f"cp{v.major}{v.minor}-torch{torch.__version__.replace("+", "_")}-{"cuda" if torch.cuda.is_available() else "cpu"}")')"
   WHL=""
-  if [ -n "$WHEEL_CACHE" ] && ls "$WHEEL_CACHE/pytorch3d-$P3D_COMMIT/$KEY"/*.whl >/dev/null 2>&1; then
-    WHL="$(ls "$WHEEL_CACHE/pytorch3d-$P3D_COMMIT/$KEY"/*.whl | head -1)"
+  if [ -n "$WHEEL_CACHE" ] && ls "$WHEEL_CACHE/pytorch3d-$P3D_TAG/$KEY"/*.whl >/dev/null 2>&1; then
+    WHL="$(ls "$WHEEL_CACHE/pytorch3d-$P3D_TAG/$KEY"/*.whl | head -1)"
     echo "using cached wheel: $WHL"
   else
-    echo "building pytorch3d@$P3D_COMMIT for $KEY (first time only; can take a long while)"
+    echo "building pytorch3d@$P3D_COMMIT (C++20) for $KEY (first time only; can take a long while)"
     BUILD="$(mktemp -d)"
+    git clone -q --filter=blob:none "$P3D_REPO" "$BUILD/src"
+    git -C "$BUILD/src" checkout -q "$P3D_COMMIT"
+    # torch >= 2.10 headers need C++20; this commit's setup.py forces -std=c++17 (flag only)
+    python "$HERE/eval_utils.py" patch-p3d-std "$BUILD/src/setup.py"
     T0=$(date +%s)
-    MAX_JOBS="$(nproc)" pip wheel --no-deps --no-build-isolation -w "$BUILD" "git+$P3D_REPO@$P3D_COMMIT" \
-      > "$BUILD/build.log" 2>&1 || { tail -40 "$BUILD/build.log" >&2; echo "ERROR: pytorch3d build failed (log: $BUILD/build.log)" >&2; exit 1; }
+    if ! MAX_JOBS="$(nproc)" pip wheel -v --no-deps --no-build-isolation -w "$BUILD" "$BUILD/src" \
+         > "$BUILD/build.log" 2>&1; then
+      echo "---- first compiler errors ----" >&2
+      grep -n -m20 -E "error:|fatal error|Killed" "$BUILD/build.log" >&2 || true
+      echo "---- end of log ----" >&2
+      tail -15 "$BUILD/build.log" >&2
+      echo "ERROR: pytorch3d build failed (full log: $BUILD/build.log)" >&2
+      exit 1
+    fi
     echo "built in $(( $(date +%s) - T0 )) s"
     WHL="$(ls "$BUILD"/pytorch3d-*.whl | head -1)"
     if [ -n "$WHEEL_CACHE" ]; then
-      mkdir -p "$WHEEL_CACHE/pytorch3d-$P3D_COMMIT/$KEY" && cp "$WHL" "$WHEEL_CACHE/pytorch3d-$P3D_COMMIT/$KEY/" \
-        && echo "wheel saved to $WHEEL_CACHE/pytorch3d-$P3D_COMMIT/$KEY/" \
+      mkdir -p "$WHEEL_CACHE/pytorch3d-$P3D_TAG/$KEY" && cp "$WHL" "$WHEEL_CACHE/pytorch3d-$P3D_TAG/$KEY/" \
+        && echo "wheel saved to $WHEEL_CACHE/pytorch3d-$P3D_TAG/$KEY/" \
         || echo "WARNING: could not save the wheel to $WHEEL_CACHE; next session builds again"
     fi
   fi
